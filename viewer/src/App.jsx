@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import Toolbar from './components/Toolbar'
 import Canvas from './components/Canvas'
 import ChecklistPanel from './components/ChecklistPanel'
@@ -6,9 +6,12 @@ import PathFinder from './components/PathFinder'
 import useCacheFile from './hooks/useCacheFile'
 import usePathFinder from './hooks/usePathFinder'
 import { autoLayout, needsAutoLayout } from './utils/autoLayout'
+import { analyzeXlsxFiles } from './utils/xlsxAnalyzer'
 
 export default function App() {
   const [cacheData,           setCacheData]           = useState(null)
+  const [xlsxDir,             setXlsxDir]             = useState(() => localStorage.getItem('xlsxDir') ?? '')
+  const [isConverting,        setIsConverting]        = useState(false)
   const [filePath,            setFilePath]            = useState(() => localStorage.getItem('lastCacheFile') ?? '')
   const [viewport,            setViewport]            = useState({ x: 0, y: 0, scale: 1.0 })
   const [visual,              setVisual]              = useState({})
@@ -22,9 +25,15 @@ export default function App() {
   const maxPaths   = cacheData?.viewerState?.pathFinderMaxPaths ?? 50
 
   const {
-    search: pfSearch, reset: pfReset,
+    search: pfSearch, reset: pfReset, selectPath: pfSelectPath,
+    paths: pfPaths, selectedPathIdx: pfSelectedPathIdx,
     highlightedTables, highlightedEdges, pathCount,
   } = usePathFinder(tables, maxPaths)
+
+  const pathSteps = useMemo(() => {
+    if (pfSelectedPathIdx < 0 || !pfPaths[pfSelectedPathIdx]) return new Map()
+    return new Map(pfPaths[pfSelectedPathIdx].nodes.map((n, i) => [n, i + 1]))
+  }, [pfPaths, pfSelectedPathIdx])
 
   const handleLoad = useCallback((data, name) => {
     setCacheData(data)
@@ -46,6 +55,33 @@ export default function App() {
     localStorage.setItem('lastCacheFile', name)
     pfReset()
   }, [pfReset])
+
+  const handleXlsxDirChange = useCallback((v) => {
+    setXlsxDir(v)
+  }, [])
+
+  const handleConvert = useCallback(async (files) => {
+    if (!files || files.length === 0) {
+      alert('선택된 폴더에 .xlsx 파일이 없습니다.')
+      return
+    }
+    setIsConverting(true)
+    try {
+      const cache = await analyzeXlsxFiles(files)
+      const blob  = new Blob([JSON.stringify(cache, null, 2)], { type: 'application/json' })
+      const url   = URL.createObjectURL(blob)
+      const a     = Object.assign(document.createElement('a'), { href: url, download: 'cache.json' })
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+    } catch (e) {
+      console.error('변환 실패:', e)
+      alert(`변환 실패: ${e.message}`)
+    } finally {
+      setIsConverting(false)
+    }
+  }, [])
 
   const { loadFile, saveFile } = useCacheFile({ onLoad: handleLoad })
 
@@ -75,6 +111,10 @@ export default function App() {
   return (
     <div className="app">
       <Toolbar
+        xlsxDir={xlsxDir}
+        onXlsxDir={handleXlsxDirChange}
+        isConverting={isConverting}
+        onConvert={handleConvert}
         filePath={filePath}
         onFilePath={setFilePath}
         onLoad={loadFile}
@@ -94,6 +134,7 @@ export default function App() {
                 selectedTables={selectedTables}
                 highlightedTables={highlightedTables}
                 highlightedEdges={highlightedEdges}
+                pathSteps={pathSteps}
                 setVisual={setVisual}
                 setSelectedTables={setSelectedTables}
                 setViewport={setViewport}
@@ -102,8 +143,11 @@ export default function App() {
                 tableNames={Object.keys(tables)}
                 maxPaths={maxPaths}
                 pathCount={pathCount}
+                paths={pfPaths}
+                selectedPathIdx={pfSelectedPathIdx}
                 onSearch={pfSearch}
                 onReset={pfReset}
+                onSelectPath={pfSelectPath}
               />
             </>
           )}

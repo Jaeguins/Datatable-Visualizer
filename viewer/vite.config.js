@@ -1,8 +1,14 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { viteSingleFile } from 'vite-plugin-singlefile'
 
-// https://vite.dev/config/
+// file:// 프로토콜 직접 실행을 위해 JS/CSS를 index.html에 인라인 번들링
 export default defineConfig({
-  plugins: [react()],
-  base: './',   // file:// 프로토콜에서 직접 열기 위해 상대 경로 사용
+  plugins: [react(), viteSingleFile()],
+  build: {
+    cssCodeSplit: false,
+    rollupOptions: {
+      output: { inlineDynamicImports: true },
+    },
+  },
 })

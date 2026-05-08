@@ -1,6 +1,10 @@
 import { useState } from 'react'
 
-export default function PathFinder({ tableNames, maxPaths, pathCount, onSearch, onReset }) {
+export default function PathFinder({
+  tableNames, maxPaths, pathCount,
+  paths, selectedPathIdx,
+  onSearch, onReset, onSelectPath,
+}) {
   const [from,      setFrom]      = useState('')
   const [to,        setTo]        = useState('')
   const [direction, setDirection] = useState('both')
@@ -35,6 +39,8 @@ export default function PathFinder({ tableNames, maxPaths, pathCount, onSearch, 
   function removeFilter(i) {
     setFilters(prev => prev.filter((_, idx) => idx !== i))
   }
+
+  const hasPaths = searched && paths.length > 0
 
   return (
     <div className="pathfinder">
@@ -108,12 +114,49 @@ export default function PathFinder({ tableNames, maxPaths, pathCount, onSearch, 
             <button className="pf-btn" onClick={handleReset} disabled={!searched}>
               초기화
             </button>
-            {searched && (
-              <span className="pf-result">
-                {pathCount}개 발견 (최대 {maxPaths})
-              </span>
+            {searched && pathCount === 0 && (
+              <span className="pf-result pf-result--none">경로 없음</span>
             )}
           </div>
+
+          {/* 경로 목록 */}
+          {hasPaths && (
+            <div className="pf-paths">
+              <div className="pf-paths-header">
+                <span>
+                  {selectedPathIdx >= 0
+                    ? `경로 ${selectedPathIdx + 1} / ${pathCount}`
+                    : `${pathCount}개 경로 발견${pathCount >= maxPaths ? ' (최대)' : ''}`
+                  }
+                </span>
+                {selectedPathIdx >= 0 && (
+                  <button className="pf-clear-sel" onClick={() => onSelectPath(selectedPathIdx)}>
+                    전체 보기
+                  </button>
+                )}
+              </div>
+              <div className="pf-paths-list">
+                {paths.map((path, i) => (
+                  <div
+                    key={i}
+                    className={`pf-path-item${selectedPathIdx === i ? ' pf-path-item--selected' : ''}`}
+                    onClick={() => onSelectPath(i)}
+                    title={path.nodes.join(' → ')}
+                  >
+                    <span className="pf-path-hops">{path.nodes.length - 1}홉</span>
+                    <span className="pf-path-seq">
+                      {path.nodes.map((node, ni) => (
+                        <span key={ni}>
+                          {ni > 0 && <span className="pf-seq-arrow">→</span>}
+                          <span className="pf-seq-node">{node}</span>
+                        </span>
+                      ))}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

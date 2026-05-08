@@ -3,10 +3,21 @@ import ColumnRow from './ColumnRow'
 export default function SchemaBox({
   tableName, table, visual,
   isSelected, isHighlighted,
+  pathStep,
   onDragStart, onClick,
 }) {
   const { x, y, width } = visual
-  const sorted = [...(table.columns ?? [])].sort((a, b) => a.name.localeCompare(b.name))
+  const keyPri = col => {
+    const k = col.keys ?? []
+    if (k.includes('PK')) return 0
+    if (k.includes('GK')) return 1
+    if (k.includes('FK')) return 2
+    return 3
+  }
+  const sorted = [...(table.columns ?? [])].sort((a, b) => {
+    const pd = keyPri(a) - keyPri(b)
+    return pd !== 0 ? pd : a.name.localeCompare(b.name)
+  })
 
   const borderColor = isHighlighted
     ? 'var(--color-highlight)'
@@ -33,7 +44,10 @@ export default function SchemaBox({
       onMouseDown={handleHullMouseDown}
       onClick={onClick}
     >
-      <div className="schema-box-header">{tableName}</div>
+      <div className="schema-box-header">
+        {pathStep != null && <span className="path-step-badge">{pathStep}</span>}
+        <span className="schema-box-title">{tableName}</span>
+      </div>
       <div className="schema-box-body">
         {sorted.map(col => (
           <ColumnRow key={col.name} column={col} />

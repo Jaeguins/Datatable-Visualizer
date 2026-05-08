@@ -8,6 +8,7 @@ const MIN_WIDTH = 120
 
 export default function Canvas({
   tables, visual, viewport, selectedTables, highlightedTables, highlightedEdges,
+  pathSteps,
   setVisual, setSelectedTables, setViewport,
 }) {
   const { x, y, scale } = viewport
@@ -158,6 +159,7 @@ export default function Canvas({
               visual={pos}
               isSelected={selectedTables.has(name)}
               isHighlighted={highlightedTables.has(name)}
+              pathStep={pathSteps?.get(name) ?? null}
               onDragStart={(mode, e) => handleBoxDragStart(name, mode, e)}
               onClick={(e) => handleBoxClick(name, e)}
             />

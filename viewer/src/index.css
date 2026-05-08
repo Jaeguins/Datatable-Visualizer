@@ -50,12 +50,27 @@ html, body {
 /* ── 툴바 ── */
 .toolbar {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  gap: 4px;
   padding: 6px 10px;
   background: var(--bg-toolbar);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
+}
+
+.toolbar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.toolbar-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-dim);
+  white-space: nowrap;
+  width: 64px;
+  flex-shrink: 0;
+  text-align: right;
 }
 
 .toolbar-path {
@@ -100,6 +115,24 @@ html, body {
   color: var(--text-dim);
   cursor: default;
   border-color: var(--border);
+}
+
+.toolbar-btn--primary {
+  background: #1a4f8a;
+  border-color: var(--color-select);
+  color: #fff;
+  font-weight: 600;
+}
+
+.toolbar-btn--primary:hover:not(:disabled) {
+  background: #2561a8;
+}
+
+.toolbar-btn--primary:disabled {
+  background: var(--btn-disabled);
+  border-color: var(--border);
+  color: var(--text-dim);
+  font-weight: normal;
 }
 
 /* ── 워크스페이스 (캔버스 + 체크리스트 패널) ── */
@@ -466,4 +499,120 @@ html, body {
 
 .pf-btn--primary:hover:not(:disabled) { background: #2560b0; }
 
-.pf-result { color: var(--color-highlight); font-size: var(--font-size-sm); margin-left: 4px; }
+.pf-result        { color: var(--color-highlight); font-size: var(--font-size-sm); margin-left: 4px; }
+.pf-result--none  { color: var(--text-dim);        font-size: var(--font-size-sm); margin-left: 4px; }
+
+/* ── Path Finder — 경로 목록 ── */
+.pf-paths {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pf-paths-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-dim);
+  font-size: 11px;
+  padding: 0 2px;
+}
+
+.pf-clear-sel {
+  background: none;
+  border: 1px solid var(--border-bright);
+  border-radius: 3px;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 10px;
+  padding: 1px 6px;
+}
+
+.pf-clear-sel:hover { color: var(--text); border-color: var(--color-select); }
+
+.pf-paths-list {
+  max-height: 180px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pf-path-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+
+.pf-path-item:hover { background: rgba(255,255,255,0.04); }
+
+.pf-path-item--selected {
+  border-color: var(--color-highlight);
+  background: rgba(245, 166, 35, 0.07);
+}
+
+.pf-path-hops {
+  font-size: 9px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  padding: 1px 4px;
+  margin-top: 1px;
+  white-space: nowrap;
+}
+
+.pf-path-seq {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+  line-height: 1.5;
+  word-break: break-all;
+}
+
+.pf-seq-node  { color: var(--text-header); }
+.pf-seq-arrow { color: var(--text-dim); margin: 0 3px; }
+
+/* ── SchemaBox 경로 스텝 뱃지 ── */
+.path-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 3px;
+  background: var(--color-highlight);
+  color: #1a1400;
+  border-radius: 9px;
+  font-size: 9px;
+  font-weight: 700;
+  font-family: var(--font-sans);
+  margin-right: 5px;
+  flex-shrink: 0;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+/* 헤더가 flex가 되어야 뱃지+텍스트가 나란히 놓임 */
+.schema-box-header {
+  display: flex;
+  align-items: center;
+  /* text-overflow를 flex 컨테이너 자체에는 적용 불가 — 자식 span에 위임 */
+  overflow: hidden;
+}
+
+.schema-box-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}

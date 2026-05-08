@@ -150,25 +150,42 @@ pathFinderMaxPaths  = 50               ; Path Finder 최대 탐색 경로 수
 
 ## 시각화 명세
 
-### 캐시 로드/저장 툴바
+### 툴바 (2행)
 
-페이지 상단에 고정 배치되는 툴바. 캐시 파일의 로드와 저장을 담당한다.
+페이지 상단에 고정 배치. **변환** 행과 **뷰어** 행으로 역할이 명확히 분리된다.
 
 ```
-[ 경로 텍스트 인풋 (전체 경로)          ] [찾기] [열기] [저장]
+[xlsx 폴더] [ 폴더명 인풋 (참고용)   ] [변환]
+[캐시 JSON] [ 파일명 인풋 (참고용)   ] [열기] [저장]
 ```
 
 | 요소 | 동작 |
 |------|------|
-| **경로 텍스트 인풋** | 캐시 파일 경로를 표시하고 직접 편집 가능. 초기값은 `localStorage["lastCacheFile"]` |
-| **찾기** | 텍스트 인풋 경로의 **상위 폴더**를 시작 위치로 file picker를 열어 .json 선택 |
-| **열기** | 텍스트 인풋의 경로를 file picker 없이 바로 로드 |
-| **저장** | 현재 상태(`visual`, `viewerState`, `checklist[].hidden`)를 반영한 cache.json을 다운로드 |
+| **xlsx 폴더 경로 인풋** | 마지막으로 선택한 폴더명 표시. 초기값 `localStorage["xlsxDir"]`. 직접 편집 가능(참고용) |
+| **변환** | 폴더 피커로 xlsx 폴더 선택 → 브라우저 내 VER 분석 → `cache.json` 자동 다운로드. `showDirectoryPicker()` 우선, 미지원 시 `<input webkitdirectory>` fallback |
+| **캐시 JSON 경로 인풋** | 마지막으로 연 파일명 표시. 초기값 `localStorage["lastCacheFile"]`. 직접 편집 가능(참고용) |
+| **열기** | 파일 피커로 .json 파일 선택 → 즉시 로드 (`showOpenFilePicker`) |
+| **저장** | 현재 상태(`visual`, `viewerState`, `checklist[].hidden`)를 반영한 cache.json 다운로드 |
 
 **경로 기억 방식**:
-- 파일 로드 성공 시 → `localStorage["lastCacheFile"]`에 경로 저장
-- 다음 실행 시 → localStorage 값을 텍스트 인풋 초기값으로 사용
-- config.ini의 `lastCacheFile`은 분석기가 출력 시 자동 기록하는 참고값 (뷰어는 읽지 않음)
+- 폴더 선택 또는 인풋 편집 시 → `localStorage["xlsxDir"]` 저장
+- 파일 로드 성공 시 → `localStorage["lastCacheFile"]`에 파일명 저장
+
+> **file:// 제약**: 브라우저는 임의 경로 직접 읽기 불가. 폴더/파일 모두 OS 피커로만 접근한다.
+> 인풋의 값은 참고용으로만 표시되며 실제 파일 접근에는 사용되지 않는다.
+
+### 브라우저 내 VER 분석 (`변환` 버튼)
+
+`analyzer/logics/VER` 파이프라인을 브라우저에서 그대로 재현한다.
+
+| 단계 | 구현 |
+|------|------|
+| Sanitize | 시트 이름에 `scheme/schema/shcema` 포함 여부로 대상 시트 선택 (없으면 전체) |
+| Extract  | SheetJS로 xlsx 읽기 → 2D 문자열 배열 변환 |
+| Regulate | `scheme_regulator.py` 로직 포트 — TID 기준행 탐색, PK/GK/FK Meta 분류 |
+| Analyze  | `analyzer/logics/VER/index.js` 1차/2차 패스 포트 — 테이블·컬럼·FK 구성 |
+
+구현 파일: `viewer/src/utils/xlsxAnalyzer.js`
 
 ### 스키마 박스
 
@@ -258,7 +275,107 @@ module.exports = { analyze };
 
 ## 등록된 분석 로직
 
-> 현재 등록된 분석 로직 없음.
+| 이름 | 상태 | 설명 |
+|------|------|------|
+| `VER` | 완성 | 날것의 xlsx → 정규화된 TSV → cache.json (2단계 워크플로) |
+
+---
+
+## `VER` 로직
+
+**폴더**: `analyzer/logics/VER/`
+
+### 전처리 스크립트 (`preprocess.js`)
+
+xlsx 원본 데이터를 정규화된 TSV로 변환하는 3단계 파이프라인.
+시각화 로직(`index.js`)을 작성하기 전에 먼저 실행해 입력 데이터를 준비한다.
+
+**실행 방법** (analyzer 디렉터리 기준):
+
+```powershell
+node logics/VER/preprocess.js <입력폴더> <출력폴더>
+```
+
+- `<입력폴더>` — `.xlsx` 파일이 있는 폴더 (비재귀)
+- `<출력폴더>` — 정규화된 `.tsv` 파일이 저장될 폴더 (`LastLog.log` 포함)
+
+**처리 흐름**:
+
+| 단계 | 원본 스크립트 | 역할 |
+|------|--------------|------|
+| 1 (Sanitizer) | `scheme_sanitizer.py` | xlsx별로 `scheme`/`schema`/`shcema` 포함 시트 선별; 없으면 전체 시트 |
+| 2 (Extractor) | `scheme_extractor.py` | 선택된 시트를 메모리 내 행 배열로 변환 (1+2단계는 xlsx를 한 번만 읽음) |
+| 3 (Regulator) | `scheme_regulator.py` | 행 배열 정규화 → TSV 출력 |
+
+**Regulator 정규화 세부 규칙**:
+
+1. `TID` 셀을 기준으로 헤더 행(TID 위 1행) 이상 제거, 좌측 열 제거
+2. 빈 행·열 제거
+3. `TID` 열 → **Field**, `자료형` 열 → **Type**, `값` 포함 열 → **Meta**
+4. Meta 값 분류:
+   - TID 기준행 → `PK`
+   - `(임의.+)` 패턴 → `GK`
+   - 영어 단어 추출 후 `enum` 없으면 `FK,<단어들>`, enum 있으면 단어만
+   - `[^0-9A-Za-z,_]` 문자 제거
+5. Field가 비거나 나머지 열이 모두 빈 행 제거
+6. 출력: `{xlsx_stem}.tsv` (CRLF, UTF-8), `LastLog.log`
+
+**원본 Python 스크립트**: 같은 폴더에 보존 (`scheme_sanitizer.py`, `scheme_extractor.py`, `scheme_regulator.py`)
+
+---
+
+### 분석 로직 (`index.js`)
+
+전처리 결과 TSV를 읽어 cache.json을 생성한다.
+
+**활성화**:
+
+```ini
+[analyzer]
+logic   = VER
+xlsxDir = ./path/to/preprocess-output   ; preprocess.js 출력 폴더
+```
+
+**워크플로 전체**:
+
+```
+[xlsx 원본 폴더]
+      │  node logics/VER/preprocess.js <입력> <출력>
+      ▼
+[regulated TSV 폴더]  (LastLog.log 포함)
+      │  config.ini xlsxDir = <TSV 폴더>
+      │  node index.js (analyzer)
+      ▼
+[cache/cache.json]
+```
+
+**첫 번째 패스 — 테이블·컬럼 구성**:
+
+| 항목 | 규칙 |
+|------|------|
+| 테이블명 | 파일명 `.tsv` 제거 후 `VER_` 접두사가 있으면 제거 |
+| 컬럼 | Field + Type으로 등록; Meta 토큰에 `PK`/`GK`/`FK` 포함 여부로 keys 부여 |
+| 필드 셋 | 두 번째 패스(FK 해석)를 위해 테이블별 `Set<fieldName>` 유지 |
+
+**두 번째 패스 — FK 참조 해석**:
+
+1. Meta 토큰에서 `FK` 제거 후 남은 단어들 추출
+2. 다른 테이블 이름과 일치하는 단어를 찾음 → `refTable`
+3. 나머지 단어 중 `refTable`의 필드명과 일치하는 단어를 찾음 → `refField`
+4. `addForeignKey(현재테이블, 현재필드, refTable, refField)` 등록
+
+**체크리스트 항목 발생 기준**:
+
+| 레벨 | 조건 |
+|------|------|
+| Error | TSV 폴더 접근 실패 / TSV 읽기 실패 / `Field`·`Type` 열 없음 |
+| Warning | TSV 없음 / 빈 TSV / 데이터 행 없음 / 중복 테이블명 / 중복 Field / FK 후보 복수 |
+| Suspicious | FK 참조어 없음 / FK 테이블 미발견 / FK 필드 미발견 / PK이면서 FK |
+| Info | `Meta` 열 없음 / PK 없는 테이블 / FK 자기참조 |
+
+> `Field`·`Type` 열 없음 에러는 preprocess.js에서 `TID`·`자료형` 탐색 실패 시 나타날 수 있으며, 해당 원인은 `LastLog.log`에서 확인한다.
+
+---
 
 <!--
 분석 로직 추가 시 아래 템플릿으로 섹션 추가:

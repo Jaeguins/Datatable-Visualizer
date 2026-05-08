@@ -1,6 +1,6 @@
 const BOX_WIDTH  = 200
 const HEADER_H   = 32
-const ROW_H      = 26
+const ROW_H      = 24   // .column-row { min-height: 24px }
 const COL_GAP    = 60   // 레이어 간 가로 여백
 const ROW_GAP    = 32   // 박스 간 세로 여백
 const ORIGIN_X   = 40
