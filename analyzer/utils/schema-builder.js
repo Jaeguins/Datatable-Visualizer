@@ -1,10 +1,16 @@
-function makeCacheData(logicName) {
+function makeCacheData(logicName, viewerConfig = {}) {
   return {
     version: '1',
     generatedAt: new Date().toISOString(),
     logicName,
     tables: {},
     visual: {},
+    viewerState: {
+      viewport: { x: 0, y: 0, scale: 1.0 },
+      checklistShowHidden: false,
+      checklistDock: viewerConfig.checklistDock ?? 'bottom',
+      checklistSize: Number(viewerConfig.checklistSize ?? 200),
+    },
     checklist: [],
   };
 }

@@ -47,7 +47,10 @@ xlsxDir = ./data           ; .xlsx 파일이 있는 폴더 경로
 cacheDir = ./cache         ; 캐시 파일 출력 경로
 
 [viewer]
-cacheFile = ./cache/cache.json   ; 뷰어가 읽을 캐시 파일 경로
+lastCacheFile       =                   ; 분석기가 마지막 출력한 cache.json 경로 (분석기가 자동 기록, 사용자 참고용)
+checklistDock       = bottom            ; 체크리스트 탭 도킹 위치: bottom | right
+checklistSize       = 200               ; 도킹 방향 기준 패널 크기(px) — bottom이면 높이, right이면 너비
+pathFinderMaxPaths  = 50               ; Path Finder 최대 탐색 경로 수
 ```
 
 ---
@@ -56,6 +59,9 @@ cacheFile = ./cache/cache.json   ; 뷰어가 읽을 캐시 파일 경로
 
 > 분석기의 모든 로직은 이 포맷의 JSON을 `cache/` 에 출력해야 합니다.
 > 뷰어는 이 포맷만 읽습니다. 포맷 변경 시 반드시 이 섹션을 먼저 수정하세요.
+
+**설정 흐름**: `config.ini` → 분석기(읽기) → 캐시 JSON(기록) → 뷰어(읽기)
+뷰어는 config.ini를 직접 읽지 않으며, 분석기가 config.ini 값을 캐시의 `viewerState`에 포함시켜 전달한다.
 
 ```json
 {
@@ -91,6 +97,14 @@ cacheFile = ./cache/cache.json   ; 뷰어가 읽을 캐시 파일 경로
     }
   },
 
+  "viewerState": {
+    "viewport": { "x": 0, "y": 0, "scale": 1.0 },
+    "checklistShowHidden": false,
+    "checklistDock": "bottom",
+    "checklistSize": 200,
+    "pathFinderMaxPaths": 50
+  },
+
   "checklist": [
     {
       "id": "<unique string>",
@@ -101,6 +115,19 @@ cacheFile = ./cache/cache.json   ; 뷰어가 읽을 캐시 파일 경로
   ]
 }
 ```
+
+### viewerState 필드 설명
+
+| 필드 | 초기값 출처 | 설명 |
+|------|------------|------|
+| `viewport.x` / `viewport.y` | `0` (고정) | 캔버스 pan 오프셋 (px) |
+| `viewport.scale` | `1.0` (고정) | 캔버스 zoom 배율 |
+| `checklistShowHidden` | `false` (고정) | 숨김 처리된 체크리스트 항목 표시 여부 |
+| `checklistDock` | `config.ini [viewer] checklistDock` | 체크리스트 탭 도킹 위치 |
+| `checklistSize` | `config.ini [viewer] checklistSize` | 체크리스트 탭 크기(px) |
+| `pathFinderMaxPaths` | `config.ini [viewer] pathFinderMaxPaths` | Path Finder 최대 탐색 경로 수 |
+
+> `Assignments.md [A][B]` 해소 완료. 캐시 로드/저장 UI는 아래 시각화 명세 참조.
 
 ### 키 종류 정의
 
@@ -122,6 +149,26 @@ cacheFile = ./cache/cache.json   ; 뷰어가 읽을 캐시 파일 경로
 ---
 
 ## 시각화 명세
+
+### 캐시 로드/저장 툴바
+
+페이지 상단에 고정 배치되는 툴바. 캐시 파일의 로드와 저장을 담당한다.
+
+```
+[ 경로 텍스트 인풋 (전체 경로)          ] [찾기] [열기] [저장]
+```
+
+| 요소 | 동작 |
+|------|------|
+| **경로 텍스트 인풋** | 캐시 파일 경로를 표시하고 직접 편집 가능. 초기값은 `localStorage["lastCacheFile"]` |
+| **찾기** | 텍스트 인풋 경로의 **상위 폴더**를 시작 위치로 file picker를 열어 .json 선택 |
+| **열기** | 텍스트 인풋의 경로를 file picker 없이 바로 로드 |
+| **저장** | 현재 상태(`visual`, `viewerState`, `checklist[].hidden`)를 반영한 cache.json을 다운로드 |
+
+**경로 기억 방식**:
+- 파일 로드 성공 시 → `localStorage["lastCacheFile"]`에 경로 저장
+- 다음 실행 시 → localStorage 값을 텍스트 인풋 초기값으로 사용
+- config.ini의 `lastCacheFile`은 분석기가 출력 시 자동 기록하는 참고값 (뷰어는 읽지 않음)
 
 ### 스키마 박스
 

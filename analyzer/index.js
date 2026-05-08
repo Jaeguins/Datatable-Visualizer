@@ -38,6 +38,7 @@ async function main() {
 
   console.log(`[${logicName}] ${xlsxFiles.length}개 파일 분석 중...`);
   const { analyze } = require(logicPath);
+  // config.viewer 값은 분석 로직이 makeCacheData() 호출 시 viewerState 초기값으로 사용
   const cacheData = await analyze(xlsxFiles, config);
 
   const cacheDir = path.resolve(__dirname, '..', config?.analyzer?.cacheDir ?? './cache');
@@ -45,6 +46,11 @@ async function main() {
   const outPath = path.join(cacheDir, 'cache.json');
   fs.writeFileSync(outPath, JSON.stringify(cacheData, null, 2), 'utf-8');
   console.log('캐시 저장 완료:', outPath);
+
+  // 마지막 출력 경로를 config.ini에 기록 (뷰어 사용자 참고용)
+  config.viewer = config.viewer ?? {};
+  config.viewer.lastCacheFile = outPath;
+  fs.writeFileSync(configPath, ini.stringify(config), 'utf-8');
 }
 
 main().catch(err => {
