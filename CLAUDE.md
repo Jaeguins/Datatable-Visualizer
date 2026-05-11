@@ -33,6 +33,7 @@
 - **현재 모든 작업 환경은 Windows** (PowerShell 기준으로 명령어/경로 작성)
 - 경로 구분자는 `\`, 셸 문법은 PowerShell 사용
 - 다른 OS(macOS/Linux) 대응 코드나 안내는 별도 요청이 없는 한 생략
+- **배치 스크립트(`.bat`, `.cmd`) 파일 규약: 라인엔드 CRLF, 인코딩 UTF-8 (BOM 없음)**
 
 ## 빠른 참조 → AGENTS.md 섹션
 

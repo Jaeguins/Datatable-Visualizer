@@ -1,10 +1,20 @@
 /**
  * 브라우저용 VER 분석기
  * xlsx File[] → cache JSON (analyzer/logics/VER 로직 포트)
+ *
+ * 시트 선택: '#'으로 시작하지 않는 시트. 복수 감지 시 Warning + 첫 번째 사용.
+ * 시트 구조: 상위 6행 = 고정 메타데이터, 각 열 = 하나의 스키마(컬럼)
+ *   Row 0: 이름 (Field) — 'TID' 이면 PK
+ *   Row 1: 타입 (Type)
+ *   Row 2: 클라이언트 사용 여부 (1/0) → attributes.client
+ *   Row 3: 서버 사용 여부 (1/0)      → attributes.server
+ *   Row 4: 의미 (미사용)
+ *   Row 5: 형식 정보 → normalizeMetaCell() 후 GK/FK 추출
+ * 테이블명: xlsx 파일명에서 'VER_' 접두사 제거
  */
 import * as XLSX from 'xlsx'
 
-// ─── 인라인 checklist / schema-builder ───────────────────────────────────────
+// ─── 인라인 checklist ────────────────────────────────────────────────────────
 let _id = 0
 const cl = {
   error:      m => ({ id: `E${++_id}`, level: 'Error',      message: m, hidden: false }),
@@ -39,105 +49,97 @@ function addTable(cache, name) {
   return cache.tables[name]
 }
 
-const addCol = (tbl, name, type, keys)             => tbl.columns.push({ name, type, keys })
-const addFK  = (tbl, col, refT, refC)              => tbl.foreignKeys.push({ column: col, refTable: refT, refColumn: refC, attributes: {} })
-const addCL  = (cache, item)                        => cache.checklist.push(item)
+const addCol = (tbl, name, type, keys, attributes) =>
+  tbl.columns.push({ name, type, keys, attributes })
 
-// ─── Sheet → 2-D string array ────────────────────────────────────────────────
+const addFK = (tbl, col, refT, refC, attributes) =>
+  tbl.foreignKeys.push({ column: col, refTable: refT, refColumn: refC, attributes })
+
+const addCL = (cache, item) => cache.checklist.push(item)
+
+// ─── Sheet → 2-D string array (최초 6행만) ──────────────────────────────────
+// 필요한 메타데이터는 0~5행뿐이므로 범위를 제한한다.
+// 전체 시트를 raw:false로 읽으면 6행 이후의 수식 셀을 SheetJS가 재귀 평가하다
+// 스택 오버플로(RangeError: Maximum call stack size exceeded)가 발생할 수 있음.
 function sheetTo2D(sheet) {
-  const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' })
+  const ref = sheet['!ref']
+  if (!ref) return []
+  const full    = XLSX.utils.decode_range(ref)
+  const limited = {
+    s: { r: full.s.r,     c: full.s.c },
+    e: { r: full.s.r + 5, c: full.e.c },  // 6행만 읽기
+  }
+  const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '', range: limited })
   return aoa.map(row => row.map(v => String(v ?? '').trim()))
 }
 
-// ─── Regulator (scheme_regulator.py 포트) ────────────────────────────────────
-function padRows(rows) {
-  const maxC = Math.max(0, ...rows.map(r => r.length))
-  return rows.map(r => { const c = [...r]; while (c.length < maxC) c.push(''); return c })
+// ─── 플래그 셀 파싱: 비어있지 않으면 1, 비어있으면 0 ────────────────────────
+function parseFlag(v) {
+  return String(v ?? '').trim() !== '' ? 1 : 0
 }
 
-function regulateSheet(raw) {
-  let rows = padRows(raw.map(r => r.map(v => String(v ?? '').trim())))
+// ─── Meta 정규화 (scheme_regulator.py GK/FK 분류 로직) ──────────────────────
+// 입력: 형식 정보 셀 원본값 (정규화 전 raw)
+// 출력: 정규화된 토큰 문자열 (예: 'GK', 'FK,TableName,FieldName', '')
+// 이 함수와 그 결과를 파싱하는 토큰 분석 로직은 preprocess.js/index.js와 동일하게 유지
+export function normalizeMetaCell(raw) {
+  const v = raw.trim()
+  if (!v) return ''
+  if (/\(임의.+\)/.test(v)) return 'GK'
+  const words = v.match(/[A-Za-z]+(?:_[A-Za-z]+)*/g) ?? []
+  if (words.length === 0) return v.replace(/[^0-9A-Za-z,_]/g, '')
+  const hasEnum = words.some(w => w.toLowerCase() === 'enum')
+  const base    = hasEnum ? words.join(',') : 'FK,' + words.join(',')
+  return base.replace(/[^0-9A-Za-z,_]/g, '')
+}
 
-  // TID 셀 탐색
-  let refR = -1, refC = -1
-  outer: for (let r = 0; r < rows.length; r++)
-    for (let c = 0; c < rows[r].length; c++)
-      if (rows[r][c] === 'TID') { refR = r; refC = c; break outer }
-  if (refR < 0) return { rows: null, error: '"TID" 셀 없음' }
+// ─── 시트 2D 배열 → 컬럼 목록 추출 ──────────────────────────────────────────
+// 시트 최소 6행 필요. 각 열이 하나의 스키마(컬럼).
+// 반환: [{ name, type, keys, attributes, normalizedMeta }]
+//   - 이름이 '#'으로 시작하거나 타입이 없는 열은 건너뜀 (코멘트/불완전 컬럼)
+//   - Row 2 = Client 사용 여부, Row 3 = Server 사용 여부
+//   - 값이 1인 속성만 해시태그 키로 포함: { "#client": 1, "#server": 1 }
+function extractColumnsFromSheet(rows2D) {
+  if (rows2D.length < 6) return []
 
-  // 헤더 행 = TID 위 1행
-  if (refR === 0) return { rows: null, error: '헤더 행(TID 위 1행) 없음' }
-  rows = rows.slice(refR - 1).map(r => r.slice(refC))
-  rows = padRows(rows)
+  const maxCol = rows2D.reduce((max, r) => r.length > max ? r.length : max, 0)
+  const cols   = []
 
-  // 빈 행/열 제거
-  rows = rows.filter(r => r.some(v => v !== ''))
-  rows = padRows(rows)
-  if (rows.length > 0) {
-    const nc = rows[0].length
-    const kc = Array.from({ length: nc }, (_, i) => i).filter(c => rows.some(r => r[c] !== ''))
-    rows = rows.map(r => kc.map(c => r[c] ?? ''))
-  }
-  if (rows.length === 0) return { rows: null, error: '빈 데이터' }
+  for (let c = 0; c < maxCol; c++) {
+    const name = (rows2D[0]?.[c] ?? '').trim()
+    if (!name || name.startsWith('#')) continue  // 빈 이름 또는 코멘트 컬럼 skip
 
-  // TID 재탐색
-  let r2 = -1, c2 = -1
-  outer2: for (let r = 0; r < rows.length; r++)
-    for (let c = 0; c < rows[r].length; c++)
-      if (rows[r][c] === 'TID') { r2 = r; c2 = c; break outer2 }
-  if (r2 < 0) return { rows: null, error: '정규화 후 "TID" 없음' }
+    const type = (rows2D[1]?.[c] ?? '').trim()
+    if (!type) continue  // 타입 없는 컬럼 skip
 
-  const hdr  = rows[0]
-  const tidC = c2
-  const typC = hdr.findIndex(h => h === '자료형')
-  const valC = hdr.findIndex(h => h.includes('값'))
+    // Row 2 = Client 사용 여부, Row 3 = Server 사용 여부
+    const client = parseFlag(rows2D[2]?.[c])
+    const server = parseFlag(rows2D[3]?.[c])
+    // rows2D[4] = 의미 (미사용)
+    const rawMeta        = (rows2D[5]?.[c] ?? '').trim()
+    const normalizedMeta = normalizeMetaCell(rawMeta)
 
-  if (valC >= 0) {
-    rows[r2][valC] = 'PK'                          // 6-2: TID 기준행 → PK
+    const tokens = normalizedMeta.split(',').map(t => t.trim()).filter(Boolean)
+    const keys   = []
+    if (name === 'TID') keys.push('PK')
+    // PK(TID)는 GK가 될 수 없음
+    if (!keys.includes('PK') && tokens.includes('GK')) keys.push('GK')
+    if (tokens.includes('FK')) keys.push('FK')
 
-    const gk = new Set()
-    for (let r = 1; r < rows.length; r++) {        // 6-3: (임의.+) → GK
-      if (r === r2) continue
-      if (/\(임의.+\)/.test(rows[r][valC])) { rows[r][valC] = 'GK'; gk.add(r) }
-    }
+    // 값이 1인 속성만 해시태그 키로 포함 (0 = 속성 없음)
+    const attributes = {}
+    if (server) attributes['#server'] = 1
+    if (client) attributes['#client'] = 1
 
-    for (let r = 1; r < rows.length; r++) {        // 6-4: 영어단어 → FK 또는 enum
-      if (r === r2 || gk.has(r)) continue
-      const words = rows[r][valC].match(/[A-Za-z]+(?:_[A-Za-z]+)*/g) ?? []
-      if (words.length === 0) { rows[r][valC] = ''; continue }
-      const hasEnum = words.some(w => w.toLowerCase() === 'enum')
-      rows[r][valC] = hasEnum ? words.join(',') : 'FK,' + words.join(',')
-    }
-
-    for (let r = 1; r < rows.length; r++)          // 6-5: 문자 필터
-      rows[r][valC] = rows[r][valC].replace(/[^0-9A-Za-z,_]/g, '')
+    cols.push({ name, type, keys, attributes, normalizedMeta })
   }
 
-  // 열 추출 + 헤더 이름 변경
-  const keep = [tidC, typC, valC].filter(c => c >= 0)
-  rows = rows.map(r => keep.map(c => r[c] ?? ''))
-  const rn = {}
-  keep.forEach((oc, pos) => {
-    if (oc === tidC) rn[pos] = 'Field'
-    else if (oc === typC) rn[pos] = 'Type'
-    else if (oc === valC) rn[pos] = 'Meta'
-  })
-  rows[0] = rows[0].map((v, i) => rn[i] ?? v)
-
-  // 무효 행 제거 (Field 비거나, Field 외 전부 빈 행)
-  const fp = keep.indexOf(tidC)
-  if (fp >= 0) {
-    rows = rows.filter((row, ri) => {
-      if (ri === 0) return true
-      return row[fp] && !row.every((v, i) => i === fp || !v)
-    })
-  }
-
-  return { rows, error: null }
+  return cols
 }
 
 // ─── 메인 분석 함수 ───────────────────────────────────────────────────────────
-export async function analyzeXlsxFiles(files) {
+// onProgress(current, total, filename) — 파일 단위 진행 콜백 (선택)
+export async function analyzeXlsxFiles(files, { onProgress } = {}) {
   _id = 0
   const cache     = makeCache()
   const tableInfo = {}
@@ -151,8 +153,13 @@ export async function analyzeXlsxFiles(files) {
     return cache
   }
 
+  console.group(`[VER] xlsx 분석 — ${sorted.length}개 파일`)
+
   // ── First pass: 테이블·컬럼 구성 ─────────────────────────────────────────
-  for (const file of sorted) {
+  for (let _i = 0; _i < sorted.length; _i++) {
+    const file = sorted[_i]
+    console.log(`  [${_i + 1}/${sorted.length}] ${file.name}`)
+    onProgress?.(_i + 1, sorted.length, file.name)
     const stem      = file.name.replace(/\.xlsx$/i, '')
     const tableName = stem.startsWith('VER_') ? stem.slice(4) : stem
 
@@ -169,95 +176,120 @@ export async function analyzeXlsxFiles(files) {
       continue
     }
 
-    // Sanitize: scheme/schema/shcema 포함 시트 선택, 없으면 전체
-    const schemaSheets = wb.SheetNames.filter(n => /scheme|schema|shcema/i.test(n))
-    const target = (schemaSheets.length > 0 ? schemaSheets : wb.SheetNames).at(-1)
-    if (!target) { addCL(cache, cl.warning(`시트 없음 — ${file.name}`)); continue }
+    // Sanitize: '#'으로 시작하지 않는 시트 선택
+    const nonHashSheets = wb.SheetNames.filter(n => !n.startsWith('#'))
+    if (nonHashSheets.length === 0) {
+      addCL(cache, cl.warning(
+        `대상 시트 없음 — ${file.name}: '#'으로 시작하지 않는 시트가 없습니다.`
+      ))
+      continue
+    }
+    if (nonHashSheets.length > 1) {
+      addCL(cache, cl.warning(
+        `복수 대상 시트 — ${file.name}: '${nonHashSheets.join("', '")}' 중 ` +
+        `첫 번째 '${nonHashSheets[0]}' 사용`
+      ))
+    }
+    const target = nonHashSheets[0]
 
-    const { rows, error } = regulateSheet(sheetTo2D(wb.Sheets[target]))
-    if (!rows) { addCL(cache, cl.error(`정규화 실패 — ${file.name}: ${error}`)); continue }
+    const rows2D  = sheetTo2D(wb.Sheets[target])
+    const columns = extractColumnsFromSheet(rows2D)
 
-    const hdr = rows[0]
-    const fI = hdr.indexOf('Field'), tI = hdr.indexOf('Type'), mI = hdr.indexOf('Meta')
-    if (fI < 0) { addCL(cache, cl.error(`'Field' 열 없음 — ${file.name}`)); continue }
-    if (tI < 0) { addCL(cache, cl.error(`'Type' 열 없음 — ${file.name}`)); continue }
-    if (mI < 0)   addCL(cache, cl.info(`'Meta' 열 없음 — ${file.name}: PK/GK/FK 파악 불가`))
-
-    const dataRows = rows.slice(1)
-    if (dataRows.length === 0) addCL(cache, cl.warning(`데이터 행 없음 — ${file.name}`))
-
-    const table  = addTable(cache, tableName)
-    const fldSet = new Set(), seen = new Set()
-    let hasPK = false
-
-    for (let ri = 0; ri < dataRows.length; ri++) {
-      const row   = dataRows[ri]
-      const field = (row[fI] ?? '').trim()
-      const type  = (row[tI] ?? '').trim()
-      const meta  = mI >= 0 ? (row[mI] ?? '').trim() : ''
-      if (!field) { addCL(cache, cl.warning(`빈 Field — ${file.name} ${ri+1}행`)); continue }
-      if (seen.has(field)) { addCL(cache, cl.warning(`중복 Field — ${file.name} [${field}]`)); continue }
-      seen.add(field); fldSet.add(field)
-
-      const tok  = meta.split(',').map(t => t.trim()).filter(Boolean)
-      const keys = []
-      if (tok.includes('PK')) { keys.push('PK'); hasPK = true }
-      if (tok.includes('GK')) keys.push('GK')
-      if (tok.includes('FK')) keys.push('FK')
-      if (keys.includes('PK') && keys.includes('FK'))
-        addCL(cache, cl.suspicious(`PK이면서 FK — ${file.name} [${field}]`))
-      addCol(table, field, type, keys)
+    if (columns.length === 0) {
+      addCL(cache, cl.warning(
+        `유효 컬럼 없음 — ${file.name} [${target}]: 6행 이상 + 이름 있는 열이 필요합니다.`
+      ))
+      continue
     }
 
-    if (!hasPK) addCL(cache, cl.info(`PK 없음 — 테이블 '${tableName}'`))
-    tableInfo[tableName] = { fldSet, dataRows, fI, mI, name: file.name }
+    const table    = addTable(cache, tableName)
+    const fldSet   = new Set()
+    const seenFlds = new Set()
+    let   hasPK    = false
+
+    for (const col of columns) {
+      const { name, type, keys, attributes } = col
+      if (seenFlds.has(name)) {
+        addCL(cache, cl.warning(`중복 Field — ${file.name} [${name}]: 건너뜀`))
+        continue
+      }
+      seenFlds.add(name)
+      fldSet.add(name)
+
+      if (keys.includes('PK')) hasPK = true
+      if (keys.includes('PK') && keys.includes('FK'))
+        addCL(cache, cl.suspicious(`PK이면서 FK — ${file.name} [${name}]`))
+
+      addCol(table, name, type, keys, attributes)
+    }
+
+    if (!hasPK) addCL(cache, cl.info(`PK 없음 — 테이블 '${tableName}' (${file.name})`))
+
+    tableInfo[tableName] = { fldSet, columns, name: file.name }
   }
 
   // ── Second pass: FK 참조 해석 ─────────────────────────────────────────────
-  // 테이블명 대소문자 구분 없이 매칭하기 위한 소문자 → 원본명 맵
-  const tableNameLower = Object.fromEntries(
+  console.log('  FK 참조 해석 중...')
+  // 대소문자 무시 테이블명 맵을 한 번만 구성
+  const tblLower = Object.fromEntries(
     Object.keys(tableInfo).map(k => [k.toLowerCase(), k])
   )
 
-  for (const [tblName, { dataRows, fI, mI, name }] of Object.entries(tableInfo)) {
-    if (mI < 0) continue
-    for (const row of dataRows) {
-      const field = (row[fI] ?? '').trim()
-      const meta  = (row[mI] ?? '').trim()
-      if (!field) continue
-      const tok = meta.split(',').map(t => t.trim()).filter(Boolean)
-      if (!tok.includes('FK')) continue
+  for (const [tblName, { columns, name }] of Object.entries(tableInfo)) {
+    for (const col of columns) {
+      if (!col.keys.includes('FK')) continue
 
-      const words = tok.filter(t => t !== 'FK')
+      const tokens = col.normalizedMeta.split(',').map(t => t.trim()).filter(Boolean)
+      // FK/GK/PK 토큰을 제외한 단어들이 참조 후보
+      const words  = tokens.filter(t => t !== 'FK' && t !== 'GK' && t !== 'PK')
+
       if (words.length === 0) {
-        addCL(cache, cl.suspicious(`FK 참조어 없음 — ${name} [${field}]`)); continue
+        addCL(cache, cl.suspicious(`FK 참조어 없음 — ${name} [${col.name}]`))
+        continue
       }
 
-      const tblM = words
-        .map(w => tableNameLower[w.toLowerCase()])
-        .filter(Boolean)
+      const tblM = words.map(w => tblLower[w.toLowerCase()]).filter(Boolean)
       if (tblM.length === 0) {
-        addCL(cache, cl.suspicious(`FK 테이블 미발견 — ${name} [${field}]: (${words.join(', ')})`)); continue
+        addCL(cache, cl.suspicious(
+          `FK 테이블 미발견 — ${name} [${col.name}]: (${words.join(', ')})`
+        ))
+        continue
       }
       if (tblM.length > 1)
-        addCL(cache, cl.warning(`FK 테이블 후보 복수 — ${name} [${field}]: '${tblM[0]}' 사용`))
+        addCL(cache, cl.warning(
+          `FK 테이블 후보 복수 — ${name} [${col.name}]: '${tblM[0]}' 사용`
+        ))
 
       const refT = tblM[0]
-      const rem  = words.filter(w => tableNameLower[w.toLowerCase()] !== refT)
+      const rem  = words.filter(w => tblLower[w.toLowerCase()] !== refT)
       const fldM = rem.filter(w => tableInfo[refT].fldSet.has(w))
+
       if (fldM.length === 0) {
-        const hint = rem.length === 0 ? '참조 테이블명 이후 단어 없음' : `(${rem.join(', ')}) 중 '${refT}' 필드 없음`
-        addCL(cache, cl.suspicious(`FK 필드 미발견 — ${name} [${field}] → '${refT}': ${hint}`)); continue
+        const hint = rem.length === 0
+          ? '참조 테이블명 이후 단어 없음'
+          : `(${rem.join(', ')}) 중 '${refT}' 필드 없음`
+        addCL(cache, cl.suspicious(
+          `FK 필드 미발견 — ${name} [${col.name}] → '${refT}': ${hint}`
+        ))
+        continue
       }
       if (fldM.length > 1)
-        addCL(cache, cl.warning(`FK 필드 후보 복수 — ${name} [${field}] → '${refT}': '${fldM[0]}' 사용`))
+        addCL(cache, cl.warning(
+          `FK 필드 후보 복수 — ${name} [${col.name}] → '${refT}': '${fldM[0]}' 사용`
+        ))
 
       const refC = fldM[0]
       if (refT === tblName)
-        addCL(cache, cl.info(`FK 자기참조 — ${name} [${field}]: '${tblName}'.'${refC}'`))
-      addFK(cache.tables[tblName], field, refT, refC)
+        addCL(cache, cl.info(
+          `FK 자기참조 — ${name} [${col.name}]: '${tblName}'.'${refC}'`
+        ))
+
+      // FK attributes = 해당 컬럼의 해시태그 속성 복사 (PathFinder 필터용)
+      addFK(cache.tables[tblName], col.name, refT, refC, col.attributes)
     }
   }
 
+  console.log('  완료')
+  console.groupEnd()
   return cache
 }

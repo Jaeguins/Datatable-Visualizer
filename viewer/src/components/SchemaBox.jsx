@@ -27,6 +27,7 @@ export default function SchemaBox({
 
   function handleHullMouseDown(e) {
     if (e.button !== 0) return
+    e.stopPropagation()
     onDragStart('move', e)
   }
 

@@ -135,6 +135,30 @@ html, body {
   font-weight: normal;
 }
 
+/* ── 변환 프로그레스 ── */
+.toolbar-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.toolbar-progress progress {
+  flex-shrink: 0;
+  width: 160px;
+  height: 6px;
+  accent-color: var(--color-select);
+}
+
+.toolbar-progress-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ── 워크스페이스 (캔버스 + 체크리스트 패널) ── */
 .workspace {
   flex: 1;
@@ -439,43 +463,38 @@ html, body {
   accent-color: var(--color-select);
 }
 
-.pf-filter-row { gap: 4px; }
+/* 속성 필터 태그 드롭다운 */
+.pf-tag-row { gap: 6px; align-items: center; flex-wrap: wrap; }
 
-.pf-filter-input {
-  flex: 1;
-  background: var(--bg-box);
-  border: 1px solid var(--border);
-  border-radius: 3px;
+.pf-tag-label {
+  color: var(--text-dim);
+  font-size: var(--font-size-sm);
+  flex-shrink: 0;
+}
+
+.pf-tag-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.pf-tag-chip {
+  background: none;
+  border: 1px solid var(--border-bright);
+  border-radius: 10px;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+  padding: 2px 8px;
+  transition: border-color 0.1s, color 0.1s, background 0.1s;
+}
+
+.pf-tag-chip:hover {
+  border-color: var(--color-select);
   color: var(--text);
-  font-size: var(--font-size-sm);
-  padding: 3px 6px;
-  min-width: 60px;
 }
 
-.pf-eq { color: var(--text-dim); flex-shrink: 0; }
-
-.pf-remove {
-  background: none;
-  border: none;
-  color: var(--text-dim);
-  cursor: pointer;
-  font-size: 11px;
-  padding: 0 2px;
+.pf-tag-chip--active {
+  background: var(--color-select);
+  border-color: var(--color-select);
+  color: #fff;
 }
-
-.pf-remove:hover { color: var(--level-error); }
-
-.pf-add-filter {
-  background: none;
-  border: 1px dashed var(--border-bright);
-  border-radius: 3px;
-  color: var(--text-dim);
-  cursor: pointer;
-  font-size: var(--font-size-sm);
-  padding: 3px 8px;
-}
-
-.pf-add-filter:hover { color: var(--text); border-color: var(--color-select); }
 
 .pf-actions { gap: 6px; align-items: center; }
 
@@ -533,7 +552,7 @@ html, body {
 .pf-clear-sel:hover { color: var(--text); border-color: var(--color-select); }
 
 .pf-paths-list {
-  max-height: 180px;
+  max-height: 260px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -574,12 +593,21 @@ html, body {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text);
-  line-height: 1.5;
+  line-height: 1.6;
   word-break: break-all;
 }
 
 .pf-seq-node  { color: var(--text-header); }
-.pf-seq-arrow { color: var(--text-dim); margin: 0 3px; }
+.pf-seq-arrow { color: var(--text-dim); margin: 0 2px; }
+
+.pf-seq-edge {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 4px;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+.pf-seq-field { color: var(--color-highlight); opacity: 0.75; }
 
 /* ── SchemaBox 경로 스텝 뱃지 ── */
 .path-step-badge {

@@ -23,8 +23,8 @@ function addTable(cache, tableName) {
   return cache.tables[tableName];
 }
 
-function addColumn(table, name, type, keys = []) {
-  table.columns.push({ name, type, keys });
+function addColumn(table, name, type, keys = [], attributes = {}) {
+  table.columns.push({ name, type, keys, attributes });
 }
 
 function addForeignKey(table, column, refTable, refColumn, attributes = {}) {

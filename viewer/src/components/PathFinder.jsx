@@ -1,43 +1,49 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+
+// edgeKey 형식: "fkTable.fkCol→refTable.refCol"
+// prevNode는 경로 탐색 방향 기준 출발 노드
+function parseEdgeFields(edgeKey, prevNode) {
+  const arrowPos = edgeKey.indexOf('→')
+  const fromPart = edgeKey.slice(0, arrowPos)
+  const toPart   = edgeKey.slice(arrowPos + 1)
+  const fkTable  = fromPart.slice(0, fromPart.lastIndexOf('.'))
+  const fkCol    = fromPart.slice(fromPart.lastIndexOf('.') + 1)
+  const refCol   = toPart.slice(toPart.lastIndexOf('.') + 1)
+  return fkTable === prevNode
+    ? { fromField: fkCol,    toField: refCol }
+    : { fromField: refCol,   toField: fkCol  }
+}
 
 export default function PathFinder({
-  tableNames, maxPaths, pathCount,
+  tableNames, availableTags = [],
+  selectedTags, onTagToggle,
+  resetKey,
+  maxPaths, pathCount,
   paths, selectedPathIdx,
   onSearch, onReset, onSelectPath,
 }) {
   const [from,      setFrom]      = useState('')
   const [to,        setTo]        = useState('')
   const [direction, setDirection] = useState('both')
-  const [filters,   setFilters]   = useState([])     // [{ key, value }]
   const [collapsed, setCollapsed] = useState(false)
   const [searched,  setSearched]  = useState(false)
+
+  // 외부에서 reset이 발생하면 local searched 상태도 초기화
+  useEffect(() => {
+    setSearched(false)
+  }, [resetKey])
 
   const sorted = [...tableNames].sort()
 
   function handleSearch() {
     if (!from || !to) return
-    onSearch(from, to, {
-      direction,
-      attributeFilters: filters.filter(f => f.key.trim()),
-    })
+    onSearch(from, to, { direction, attributeFilters: [] })
     setSearched(true)
   }
 
   function handleReset() {
     onReset()
     setSearched(false)
-  }
-
-  function addFilter() {
-    setFilters(prev => [...prev, { key: '', value: '' }])
-  }
-
-  function updateFilter(i, field, val) {
-    setFilters(prev => prev.map((f, idx) => idx === i ? { ...f, [field]: val } : f))
-  }
-
-  function removeFilter(i) {
-    setFilters(prev => prev.filter((_, idx) => idx !== i))
   }
 
   const hasPaths = searched && paths.length > 0
@@ -53,6 +59,24 @@ export default function PathFinder({
 
       {!collapsed && (
         <div className="pathfinder-body">
+          {/* 뷰 필터 — 선택된 태그는 뷰와 경로 탐색에 모두 적용 */}
+          {availableTags.length > 0 && (
+            <div className="pathfinder-row pf-tag-row">
+              <span className="pf-tag-label">뷰 필터</span>
+              <div className="pf-tag-chips">
+                {availableTags.map(tag => (
+                  <button
+                    key={tag}
+                    className={`pf-tag-chip${selectedTags.has(tag) ? ' pf-tag-chip--active' : ''}`}
+                    onClick={() => onTagToggle(tag)}
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* 출발·도착 선택 */}
           <div className="pathfinder-row">
             <select className="pf-select" value={from} onChange={e => setFrom(e.target.value)}>
@@ -80,30 +104,6 @@ export default function PathFinder({
                 {label}
               </label>
             ))}
-          </div>
-
-          {/* 속성 필터 */}
-          {filters.map((f, i) => (
-            <div key={i} className="pathfinder-row pf-filter-row">
-              <input
-                className="pf-filter-input"
-                placeholder="속성 키"
-                value={f.key}
-                onChange={e => updateFilter(i, 'key', e.target.value)}
-              />
-              <span className="pf-eq">=</span>
-              <input
-                className="pf-filter-input"
-                placeholder="값"
-                value={f.value}
-                onChange={e => updateFilter(i, 'value', e.target.value)}
-              />
-              <button className="pf-remove" onClick={() => removeFilter(i)}>✕</button>
-            </div>
-          ))}
-
-          <div className="pathfinder-row">
-            <button className="pf-add-filter" onClick={addFilter}>+ 속성 필터</button>
           </div>
 
           {/* 탐색·초기화 */}
@@ -136,24 +136,40 @@ export default function PathFinder({
                 )}
               </div>
               <div className="pf-paths-list">
-                {paths.map((path, i) => (
-                  <div
-                    key={i}
-                    className={`pf-path-item${selectedPathIdx === i ? ' pf-path-item--selected' : ''}`}
-                    onClick={() => onSelectPath(i)}
-                    title={path.nodes.join(' → ')}
-                  >
-                    <span className="pf-path-hops">{path.nodes.length - 1}홉</span>
-                    <span className="pf-path-seq">
-                      {path.nodes.map((node, ni) => (
-                        <span key={ni}>
-                          {ni > 0 && <span className="pf-seq-arrow">→</span>}
-                          <span className="pf-seq-node">{node}</span>
-                        </span>
-                      ))}
-                    </span>
-                  </div>
-                ))}
+                {paths.map((path, i) => {
+                  const tooltip = path.edges.map((e, ei) => {
+                    const { fromField, toField } = parseEdgeFields(e.key, path.nodes[ei])
+                    return `${path.nodes[ei]}.${fromField} → ${path.nodes[ei + 1]}.${toField}`
+                  }).join(' | ')
+                  return (
+                    <div
+                      key={i}
+                      className={`pf-path-item${selectedPathIdx === i ? ' pf-path-item--selected' : ''}`}
+                      onClick={() => onSelectPath(i)}
+                      title={tooltip}
+                    >
+                      <span className="pf-path-hops">{path.nodes.length - 1}홉</span>
+                      <span className="pf-path-seq">
+                        {path.nodes.map((node, ni) => {
+                          const edge   = ni > 0 ? path.edges[ni - 1] : null
+                          const fields = edge ? parseEdgeFields(edge.key, path.nodes[ni - 1]) : null
+                          return (
+                            <span key={ni}>
+                              {fields && (
+                                <span className="pf-seq-edge">
+                                  <span className="pf-seq-field">{fields.fromField}</span>
+                                  <span className="pf-seq-arrow">→</span>
+                                  <span className="pf-seq-field">{fields.toField}.</span>
+                                </span>
+                              )}
+                              <span className="pf-seq-node">{node}</span>
+                            </span>
+                          )
+                        })}
+                      </span>
+                    </div>
+                  )
+                })}
               </div>
             </div>
           )}

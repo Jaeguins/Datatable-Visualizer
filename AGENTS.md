@@ -75,7 +75,8 @@ pathFinderMaxPaths  = 50               ; Path Finder 최대 탐색 경로 수
         {
           "name": "<컬럼명>",
           "type": "<타입>",
-          "keys": []          // 조합 가능: "PK" | "FK" | "GK"
+          "keys": [],         // 조합 가능: "PK" | "FK" | "GK"
+          "attributes": {}    // 해시태그 키 → 1 (존재 = 속성 있음). 예: { "#server": 1, "#client": 1 }
         }
       ],
       "foreignKeys": [
@@ -232,9 +233,11 @@ pathFinderMaxPaths  = 50               ; Path Finder 최대 탐색 경로 수
 
 #### FK `attributes` 필드
 
-- 각 분석 로직이 자유롭게 속성 키-값을 정의
-- 경로 필터링 시 특정 속성 키/값 일치 여부로 간선을 포함/제외
-- 예: `{ "type": "ownership", "optional": false }`
+- 해시태그(`#` 접두사) 키 → 정수 `1` 형식. 키 존재 = 속성 있음, 없으면 속성 없음.
+- 값이 `0`인 속성은 포함하지 않음
+- 예: `{ "#server": 1, "#client": 1 }`
+- PathFinder UI에서 로드된 데이터의 고유 태그를 자동 수집해 드롭다운 chip으로 표시
+- 속성 필터 미선택 시 전체 FK 허용 (AND 조건으로 동작)
 - 속성 정의는 해당 분석 로직의 AGENTS.md 섹션에 문서화
 
 ### 체크리스트 패널 UI
@@ -267,7 +270,7 @@ module.exports = { analyze };
 
 | 파일 | 역할 |
 |------|------|
-| `xlsx-reader.js` | xlsx 파일 읽기 공통 함수 |
+| `meta-normalizer.js` | Meta 정규화 함수 (`normalizeMetaCell`) |
 | `schema-builder.js` | 캐시 데이터 구조 생성 헬퍼 |
 | `checklist.js` | Error/Warning/Suspicious/Info 항목 생성 헬퍼 |
 
@@ -277,7 +280,7 @@ module.exports = { analyze };
 
 | 이름 | 상태 | 설명 |
 |------|------|------|
-| `VER` | 완성 | 날것의 xlsx → 정규화된 TSV → cache.json (2단계 워크플로) |
+| `VER` | 완성 | xlsx 직접 읽기 → cache.json (단일 패스 워크플로) |
 
 ---
 
@@ -285,95 +288,83 @@ module.exports = { analyze };
 
 **폴더**: `analyzer/logics/VER/`
 
-### 전처리 스크립트 (`preprocess.js`)
+### 워크플로
 
-xlsx 원본 데이터를 정규화된 TSV로 변환하는 3단계 파이프라인.
-시각화 로직(`index.js`)을 작성하기 전에 먼저 실행해 입력 데이터를 준비한다.
+xlsx를 직접 읽어 cache.json을 생성한다 (TSV 중간 단계 없음).
 
-**실행 방법** (analyzer 디렉터리 기준):
-
-```powershell
-node logics/VER/preprocess.js <입력폴더> <출력폴더>
 ```
-
-- `<입력폴더>` — `.xlsx` 파일이 있는 폴더 (비재귀)
-- `<출력폴더>` — 정규화된 `.tsv` 파일이 저장될 폴더 (`LastLog.log` 포함)
-
-**처리 흐름**:
-
-| 단계 | 원본 스크립트 | 역할 |
-|------|--------------|------|
-| 1 (Sanitizer) | `scheme_sanitizer.py` | xlsx별로 `scheme`/`schema`/`shcema` 포함 시트 선별; 없으면 전체 시트 |
-| 2 (Extractor) | `scheme_extractor.py` | 선택된 시트를 메모리 내 행 배열로 변환 (1+2단계는 xlsx를 한 번만 읽음) |
-| 3 (Regulator) | `scheme_regulator.py` | 행 배열 정규화 → TSV 출력 |
-
-**Regulator 정규화 세부 규칙**:
-
-1. `TID` 셀을 기준으로 헤더 행(TID 위 1행) 이상 제거, 좌측 열 제거
-2. 빈 행·열 제거
-3. `TID` 열 → **Field**, `자료형` 열 → **Type**, `값` 포함 열 → **Meta**
-4. Meta 값 분류:
-   - TID 기준행 → `PK`
-   - `(임의.+)` 패턴 → `GK`
-   - 영어 단어 추출 후 `enum` 없으면 `FK,<단어들>`, enum 있으면 단어만
-   - `[^0-9A-Za-z,_]` 문자 제거
-5. Field가 비거나 나머지 열이 모두 빈 행 제거
-6. 출력: `{xlsx_stem}.tsv` (CRLF, UTF-8), `LastLog.log`
-
-**원본 Python 스크립트**: 같은 폴더에 보존 (`scheme_sanitizer.py`, `scheme_extractor.py`, `scheme_regulator.py`)
-
----
-
-### 분석 로직 (`index.js`)
-
-전처리 결과 TSV를 읽어 cache.json을 생성한다.
+config.ini xlsxDir = <xlsx 폴더>
+      │  node index.js (analyzer)
+      ▼
+[cache/cache.json]
+```
 
 **활성화**:
 
 ```ini
 [analyzer]
 logic   = VER
-xlsxDir = ./path/to/preprocess-output   ; preprocess.js 출력 폴더
+xlsxDir = ./data   ; .xlsx 파일이 있는 폴더
 ```
 
-**워크플로 전체**:
+### 시트 구조 (6행 고정 메타데이터)
 
-```
-[xlsx 원본 폴더]
-      │  node logics/VER/preprocess.js <입력> <출력>
-      ▼
-[regulated TSV 폴더]  (LastLog.log 포함)
-      │  config.ini xlsxDir = <TSV 폴더>
-      │  node index.js (analyzer)
-      ▼
-[cache/cache.json]
-```
+각 xlsx 파일의 대상 시트는 다음 6개의 메타데이터 행으로 구성되며, **각 열이 하나의 스키마(컬럼)**를 나타낸다.
+
+| 행 인덱스 | 내용 | 처리 |
+|----------|------|------|
+| 0 | 이름 (Field) | 컬럼명으로 사용; `'TID'`이면 PK; `#`으로 시작하면 코멘트로 간주해 skip |
+| 1 | 타입 (Type) | 타입 문자열 그대로 사용; 비어 있으면 skip |
+| 2 | 클라이언트 사용 여부 | 정수(1/0) → 1이면 `attributes["#client"] = 1` |
+| 3 | 서버 사용 여부 | 정수(1/0) → 1이면 `attributes["#server"] = 1` |
+| 4 | 의미 | 미사용 (skip) |
+| 5 | 형식 정보 | `normalizeMetaCell()` 적용 후 GK/FK 추출 |
+
+> PK(`TID`)는 GK가 될 수 없다. 이름이 `TID`인 컬럼에는 `GK`를 부여하지 않는다.
+
+### 처리 규칙
+
+**시트 선택 (Sanitizer)**:
+- `#`으로 시작하지 않는 시트를 선택
+- 복수 감지 시 Warning + 첫 번째 시트 사용
+- 테이블명 = xlsx 파일명에서 `VER_` 접두사 제거 (시트명 무관)
+
+**정규화 (`normalizeMetaCell`, `analyzer/utils/meta-normalizer.js`)**:
+
+행 5 형식 정보 원본값에 적용:
+- `(임의.+)` 패턴 → `'GK'`
+- 영어 단어 추출 후 `enum` 없으면 `'FK,<단어들>'`, enum 있으면 단어만
+- `[^0-9A-Za-z,_]` 문자 제거
+
+> 브라우저 측 동일 로직: `viewer/src/utils/xlsxAnalyzer.js` `normalizeMetaCell()`. 변경 시 양쪽 동기화 필요.
 
 **첫 번째 패스 — 테이블·컬럼 구성**:
 
 | 항목 | 규칙 |
 |------|------|
-| 테이블명 | 파일명 `.tsv` 제거 후 `VER_` 접두사가 있으면 제거 |
-| 컬럼 | Field + Type으로 등록; Meta 토큰에 `PK`/`GK`/`FK` 포함 여부로 keys 부여 |
+| PK 판단 | `Field == 'TID'` → `keys: ['PK']` (Meta 토큰 무관) |
+| GK/FK 판단 | 정규화된 Meta 토큰에 `'GK'`/`'FK'` 포함 여부 |
+| 컬럼 속성 | `attributes: { client: int, server: int }` — 행 2/3 값 |
 | 필드 셋 | 두 번째 패스(FK 해석)를 위해 테이블별 `Set<fieldName>` 유지 |
 
 **두 번째 패스 — FK 참조 해석**:
 
-1. Meta 토큰에서 `FK` 제거 후 남은 단어들 추출
-2. 다른 테이블 이름과 일치하는 단어를 찾음 → `refTable`
-3. 나머지 단어 중 `refTable`의 필드명과 일치하는 단어를 찾음 → `refField`
-4. `addForeignKey(현재테이블, 현재필드, refTable, refField)` 등록
+1. 정규화 Meta에서 `FK`/`GK`/`PK` 제외 → 나머지 단어가 참조 후보
+2. 다른 테이블 이름과 일치하는 단어 → `refTable`
+3. 나머지 단어 중 `refTable`의 필드명과 일치하는 단어 → `refField`
+4. `addForeignKey(현재테이블, 현재필드, refTable, refField, { client, server })` 등록
+   - `attributes`에 해당 컬럼의 `client`/`server` 값 복사 → PathFinder 필터링에 활용
 
 **체크리스트 항목 발생 기준**:
 
 | 레벨 | 조건 |
 |------|------|
-| Error | TSV 폴더 접근 실패 / TSV 읽기 실패 / `Field`·`Type` 열 없음 |
-| Warning | TSV 없음 / 빈 TSV / 데이터 행 없음 / 중복 테이블명 / 중복 Field / FK 후보 복수 |
+| Error | xlsx 읽기 실패 |
+| Warning | xlsx 없음 / 유효 컬럼 없음 / 복수 대상 시트 감지 / 대상 시트 없음 / 중복 테이블명 / 중복 Field / FK 후보 복수 |
 | Suspicious | FK 참조어 없음 / FK 테이블 미발견 / FK 필드 미발견 / PK이면서 FK |
-| Info | `Meta` 열 없음 / PK 없는 테이블 / FK 자기참조 |
+| Info | PK 없는 테이블 / FK 자기참조 |
 
-> `Field`·`Type` 열 없음 에러는 preprocess.js에서 `TID`·`자료형` 탐색 실패 시 나타날 수 있으며, 해당 원인은 `LastLog.log`에서 확인한다.
+**참조용 Python 스크립트**: 같은 폴더에 보존 (`scheme_sanitizer.py`, `scheme_extractor.py`, `scheme_regulator.py`)
 
 ---
 

@@ -1,7 +1,7 @@
 import { useRef, useEffect } from 'react'
 
 export default function Toolbar({
-  xlsxDir, onXlsxDir, isConverting, onConvert,
+  xlsxDir, onXlsxDir, isConverting, convertProgress, onConvert,
   filePath, onFilePath, onLoad, onSave, canSave,
 }) {
   const dirInputRef = useRef(null)
@@ -59,10 +59,18 @@ export default function Toolbar({
           onClick={handleConvert}
           disabled={isConverting}
         >
-          {isConverting ? '변환 중...' : '변환'}
+          {isConverting && convertProgress?.total > 0
+            ? `변환 중... (${convertProgress.current}/${convertProgress.total})`
+            : isConverting ? '변환 중...' : '변환'}
         </button>
         <input ref={dirInputRef} type="file" style={{ display: 'none' }} onChange={handleDirInput} />
       </div>
+      {isConverting && convertProgress?.total > 0 && (
+        <div className="toolbar-progress">
+          <progress value={convertProgress.current} max={convertProgress.total} />
+          <span className="toolbar-progress-label">{convertProgress.label}</span>
+        </div>
+      )}
       <div className="toolbar-row">
         <span className="toolbar-label">캐시 JSON</span>
         <input

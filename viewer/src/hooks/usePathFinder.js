@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo } from 'react'
 import { findPaths } from '../utils/graphSearch'
 
-export default function usePathFinder(tables, maxPaths = 50) {
+export default function usePathFinder(tables, maxPaths = 200) {
   const [paths,           setPaths]           = useState([])
   const [selectedPathIdx, setSelectedPathIdx] = useState(-1)
   const [pathCount,       setPathCount]       = useState(0)

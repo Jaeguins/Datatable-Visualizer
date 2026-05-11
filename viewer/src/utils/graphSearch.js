@@ -10,12 +10,12 @@ const MAX_HOP = 25  // 단일 경로 최대 홉 수 (무한루프 방지)
  * @param {string} to       - 도착 테이블명
  * @param {object} options
  * @param {'forward'|'backward'|'both'} options.direction
- * @param {Array<{key:string, value:string}>} options.attributeFilters
+ * @param {string[]} options.attributeFilters  해시태그 문자열 목록 (예: ['#client','#server']). 미지정 시 전체 허용.
  * @param {number} options.maxPaths
  * @returns {Array<{nodes: string[], edges: {key:string}[]}>}
  */
 export function findPaths(tables, from, to, options = {}) {
-  const { direction = 'both', attributeFilters = [], maxPaths = 50 } = options
+  const { direction = 'both', attributeFilters = [], maxPaths = 200 } = options
 
   if (!tables[from] || !tables[to] || from === to) return []
 
@@ -59,10 +59,11 @@ function buildAdjacency(tables, direction, attributeFilters) {
 
   for (const [tableName, table] of Object.entries(tables)) {
     for (const fk of (table.foreignKeys ?? [])) {
-      // 속성 필터 — AND 조건
+      // 속성 필터 — AND 조건: 선택된 태그 모두를 FK attributes가 포함해야 통과
+      // 미선택(빈 배열) 시 전체 허용
       if (attributeFilters.length > 0) {
         const attrs = fk.attributes ?? {}
-        if (!attributeFilters.every(f => String(attrs[f.key]) === f.value)) continue
+        if (!attributeFilters.every(tag => tag in attrs)) continue
       }
 
       // 간선 key는 항상 FK 원본 방향 포맷 (ConnectionLines와 동일)
